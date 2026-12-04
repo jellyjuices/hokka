@@ -1,4 +1,5 @@
-import { getServiceClient } from "@/src/lib/supabase";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { decodeRow, encodeRow } from "./codec";
 
 export const TABLES = {
   transactions: "transactions",
@@ -10,39 +11,54 @@ export const TABLES = {
 
 const PAGE_SIZE = 1000;
 
+const TABLE_NAMES = new Set<string>(Object.values(TABLES));
+const FILTER_COLUMNS = new Set(["tax_period_id"]);
+const COLUMN_NAME = /^[a-z_]+$/;
+
 type SyncedKey = { id: string; updated_at: string };
 
 type Cursor = { updatedAt: string; id: string };
 
-function pageAfter(cursor: Cursor) {
-  return [
-    `updated_at.gt."${cursor.updatedAt}"`,
-    `and(updated_at.eq."${cursor.updatedAt}",id.gt."${cursor.id}")`,
-  ].join(",");
+function db() {
+  return getCloudflareContext().env.DB;
+}
+
+function checkedTable(table: string) {
+  if (!TABLE_NAMES.has(table)) throw new Error(`Unknown table: ${table}`);
+  return table;
+}
+
+async function selectRows<Row>(sql: string, params: unknown[]): Promise<Row[]> {
+  const { results } = await db()
+    .prepare(sql)
+    .bind(...params)
+    .all<Record<string, unknown>>();
+  return results.map((row) => decodeRow<Row>(row));
 }
 
 export async function fetchSince<Row extends SyncedKey>(
   table: string,
   since: string | null,
 ): Promise<Row[]> {
-  const client = getServiceClient();
+  const name = checkedTable(table);
   const rows: Row[] = [];
   let cursor: Cursor | null = null;
 
   for (;;) {
-    let query = client
-      .from(table)
-      .select("*")
-      .order("updated_at", { ascending: true })
-      .order("id", { ascending: true })
-      .limit(PAGE_SIZE);
-    if (cursor) query = query.or(pageAfter(cursor));
-    else if (since) query = query.gt("updated_at", since);
+    let where = "";
+    let params: unknown[] = [];
+    if (cursor) {
+      where = "WHERE updated_at > ? OR (updated_at = ? AND id > ?)";
+      params = [cursor.updatedAt, cursor.updatedAt, cursor.id];
+    } else if (since) {
+      where = "WHERE updated_at > ?";
+      params = [since];
+    }
 
-    const { data, error } = await query;
-    if (error) throw new Error(error.message);
-
-    const page = (data ?? []) as Row[];
+    const page = await selectRows<Row>(
+      `SELECT * FROM ${name} ${where} ORDER BY updated_at ASC, id ASC LIMIT ${PAGE_SIZE}`,
+      params,
+    );
     rows.push(...page);
     if (page.length < PAGE_SIZE) return rows;
 
@@ -56,50 +72,56 @@ export async function fetchLiveRowsBy<Row extends SyncedKey>(
   column: string,
   value: string,
 ): Promise<Row[]> {
-  const client = getServiceClient();
-  const { data, error } = await client
-    .from(table)
-    .select("*")
-    .eq(column, value)
-    .is("deleted_at", null)
-    .order("updated_at", { ascending: true });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as Row[];
+  const name = checkedTable(table);
+  if (!FILTER_COLUMNS.has(column)) throw new Error(`Unsupported filter column: ${column}`);
+  return selectRows<Row>(
+    `SELECT * FROM ${name} WHERE ${column} = ? AND deleted_at IS NULL ORDER BY updated_at ASC`,
+    [value],
+  );
 }
 
 export async function upsertRow<Row>(table: string, row: object): Promise<Row> {
-  const client = getServiceClient();
-  const { data, error } = await client
-    .from(table)
-    .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: "id" })
-    .select()
-    .single();
-  if (error) throw new Error(error.message);
-  return data as Row;
+  const name = checkedTable(table);
+  const encoded = encodeRow({ ...row, updated_at: new Date().toISOString() });
+  const columns = Object.keys(encoded);
+  if (!columns.every((column) => COLUMN_NAME.test(column))) {
+    throw new Error("Invalid column name");
+  }
+
+  const updates = columns
+    .filter((column) => column !== "id")
+    .map((column) => `${column} = excluded.${column}`);
+  const sql = `INSERT INTO ${name} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")}) ON CONFLICT(id) DO UPDATE SET ${updates.join(", ")} RETURNING *`;
+
+  const saved = await db()
+    .prepare(sql)
+    .bind(...columns.map((column) => encoded[column]))
+    .first<Record<string, unknown>>();
+  if (!saved) throw new Error(`Upsert into ${name} returned no row`);
+  return decodeRow<Row>(saved);
 }
 
 export async function softDeleteRow(table: string, id: string): Promise<void> {
-  const client = getServiceClient();
+  const name = checkedTable(table);
   const now = new Date().toISOString();
-  const { error } = await client
-    .from(table)
-    .update({ deleted_at: now, updated_at: now })
-    .eq("id", id);
-  if (error) throw new Error(error.message);
+  await db()
+    .prepare(`UPDATE ${name} SET deleted_at = ?, updated_at = ? WHERE id = ?`)
+    .bind(now, now, id)
+    .run();
 }
 
 export async function fetchRowById<Row>(table: string, id: string): Promise<Row | null> {
-  const client = getServiceClient();
-  const { data, error } = await client.from(table).select("*").eq("id", id).maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as Row) ?? null;
+  const name = checkedTable(table);
+  const row = await db()
+    .prepare(`SELECT * FROM ${name} WHERE id = ?`)
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return row ? decodeRow<Row>(row) : null;
 }
 
 export async function pingDatabase(): Promise<number> {
-  const client = getServiceClient();
-  const { count, error } = await client
-    .from(TABLES.settings)
-    .select("id", { count: "exact", head: true });
-  if (error) throw new Error(error.message);
-  return count ?? 0;
+  const row = await db()
+    .prepare(`SELECT COUNT(*) AS count FROM ${TABLES.settings}`)
+    .first<{ count: number }>();
+  return row?.count ?? 0;
 }

@@ -16,10 +16,8 @@ import { handleRoute, jsonError, jsonResponse } from "@/src/lib/http";
 
 export const dynamic = "force-dynamic";
 
-const PASSWORD = process.env.PASSWORD ?? "";
-
 function isMatch(candidate: string) {
-  const expected = Buffer.from(PASSWORD);
+  const expected = Buffer.from(process.env.PASSWORD ?? "");
   const given = Buffer.from(candidate);
   if (expected.length !== given.length) return false;
   return timingSafeEqual(given, expected);

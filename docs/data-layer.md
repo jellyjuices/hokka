@@ -1,12 +1,12 @@
 # Data layer
 
 Hokka is local-first. Every screen reads an IndexedDB mirror, every write lands there first, and a
-sync engine drains a queue to Supabase when the network allows it. The app is fully usable with no
+sync engine drains a queue to Cloudflare D1 when the network allows it. The app is fully usable with no
 connection; sync is a background concern, never something a form waits on.
 
 ```
 UI  →  LedgerProvider  →  repository  →  local mirror (IndexedDB)
-                                      ↘  outbox  →  sync engine  →  /api/*  →  Supabase + R2
+                                      ↘  outbox  →  sync engine  →  /api/*  →  D1 + R2
 ```
 
 ## Layers
@@ -18,7 +18,7 @@ UI  →  LedgerProvider  →  repository  →  local mirror (IndexedDB)
 | [src/data/repository.ts](../src/data/repository.ts) | The port from [repository.types.ts](../src/data/repository.types.ts). Writes the mirror, then enqueues an op. It never touches the network.                                              |
 | [src/lib/sync](../src/lib/sync)                     | `push.ts` drains the outbox, `pull.ts` merges server changes, `engine.ts` decides when either runs.                                                                                      |
 | [src/data/remote](../src/data/remote)               | The browser's view of the API: typed fetch wrappers plus the row mappers.                                                                                                                |
-| [src/data/server](../src/data/server)               | The route handlers' view of Postgres. The only code that holds a Supabase key.                                                                                                           |
+| [src/data/server](../src/data/server)               | The route handlers' view of D1 (SQLite). The only code that touches the `DB` binding.                                                                                                    |
 | [src/context/Ledger](../src/context/Ledger)         | Three contexts — data, actions, sync state — over the stores above.                                                                                                                      |
 
 ## Reads are reactive
@@ -48,7 +48,7 @@ still queued and untouched, and the lock screen asks for the password.
 `captureDocument` stores the `File` in IndexedDB and writes a `documents` row to the mirror with
 `ocrStatus: "pending"`. Nothing uploads yet. When the engine reaches that op it asks
 `POST /api/uploads` for a presigned R2 URL, `PUT`s the bytes straight to R2, writes the row to
-Postgres, then **deletes the local blob** — the device stops carrying the file the moment R2 has it.
+D1, then **deletes the local blob** — the device stops carrying the file the moment R2 has it.
 The row itself stays in the mirror, which is what keeps the app readable offline.
 
 Reading a receipt back goes through `GET /api/documents/[id]/file`, which 302s to a five-minute
@@ -69,8 +69,7 @@ trade-off for one user on a handful of devices.
 There is one user, so there is no sign-in, no `user_id` column and no application-level gate on the
 route handlers.
 
-RLS is on with no policies, so the public anon key cannot read or write anything — only the service
-role, held by the route handlers, can. That protects the database from anyone holding a Supabase
-key, but it does not protect the routes themselves: anything that can reach `/api/*` can read and
-write the whole ledger. Access control belongs at the edge, in front of the deployment
+D1 has no public endpoint, so only the Worker's `DB` binding can read or write it. That protects the
+database from anyone outside the deployment, but it does not protect the routes themselves: anything
+that can reach `/api/*` can read and write the whole ledger. Access control belongs at the edge, in front of the deployment
 (Cloudflare Access or equivalent), not in this codebase.

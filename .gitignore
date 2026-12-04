@@ -10,3 +10,7 @@ public/ocr/
 next-env.d.ts
 !.env.example
 public/models/
+supabase-export.sql*
+.open-next/
+.wrangler/
+.dev.vars

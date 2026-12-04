@@ -1,3 +1,4 @@
+import { importPublicModule } from "@/src/lib/publicModule";
 import { eachPage, pageTextLength, renderPage, withPdf } from "@/src/lib/pdfjs";
 import { encodeCanvas, JPEG_TYPE } from "./canvas";
 import type { CompressedFile } from "./compress.types";
@@ -19,9 +20,7 @@ const PAGE_BACKGROUND = "#ffffff";
 let pdfLibModule: Promise<typeof import("pdf-lib")> | null = null;
 
 function loadPdfLib() {
-  pdfLibModule ??= import(/* turbopackIgnore: true */ PDF_LIB_SRC) as Promise<
-    typeof import("pdf-lib")
-  >;
+  pdfLibModule ??= importPublicModule(PDF_LIB_SRC) as Promise<typeof import("pdf-lib")>;
   return pdfLibModule;
 }
 

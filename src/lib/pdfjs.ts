@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
+import { importPublicModule } from "@/src/lib/publicModule";
 
 const WORKER_SRC = "/ocr/pdf.worker.min.mjs";
 const STANDARD_FONTS = "/ocr/fonts/";
@@ -11,9 +12,7 @@ const PDFJS_SRC = "/ocr/pdf.min.mjs";
 let pdfjsModule: Promise<typeof import("pdfjs-dist")> | null = null;
 
 function loadPdfjs() {
-  pdfjsModule ??= import(/* turbopackIgnore: true */ PDFJS_SRC) as Promise<
-    typeof import("pdfjs-dist")
-  >;
+  pdfjsModule ??= importPublicModule(PDFJS_SRC) as Promise<typeof import("pdfjs-dist")>;
   return pdfjsModule;
 }
 

@@ -1,3 +1,5 @@
+import { importPublicModule } from "@/src/lib/publicModule";
+
 const MODEL_ID = "minilm";
 const MODEL_PATH = "/models/";
 const RUNTIME_PATH = "/models/ort/";
@@ -16,8 +18,8 @@ let extractorPromise: Promise<Extractor> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function startExtractor() {
-  const { env, pipeline } = (await import(
-    /* turbopackIgnore: true */ LIBRARY_SRC
+  const { env, pipeline } = (await importPublicModule(
+    LIBRARY_SRC,
   )) as typeof import("@huggingface/transformers");
   env.allowRemoteModels = false;
   env.localModelPath = MODEL_PATH;

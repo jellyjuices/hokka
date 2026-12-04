@@ -28,6 +28,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "cloudflare-env.d.ts",
+    ".open-next/**",
     "scripts/**",
     "public/ocr/**",
     "public/models/**",
